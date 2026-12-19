@@ -32,6 +32,8 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
     assert.ok(data[2]>250,`Stage too small ${data.join(' ')}`);
   }
   async function viewFile(page,path,fullPage=false) {
+    await page.evaluate(()=>window.scrollTo(0,0));
+    await page.clock.runFor(64);
     if(capture) await page.screenshot({path,type:'jpeg',quality:90,fullPage});
   }
   async function snapshot(page) {
@@ -71,6 +73,11 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
     assert.match(await badge.getByRole('link',{name:'LinkedIn'}).getAttribute('href'),/linkedin.com/);
     await page.keyboard.press('Escape');
     await viewport(page);
+    for(const venue of ['cafe','office','street','books','gallery','home']){
+      await page.locator(`[data-place="${venue}"]`).click();
+      await page.clock.runFor(100);
+      await page.locator('#scene-art').evaluate(async image=>{await image.decode();if(!image.naturalWidth)throw Error('Missing scenery');});
+    }
     for(let i=0;i<4;i++){
       await choose(page,i);
       await settledPaint(page);
@@ -80,8 +87,10 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
     await choose(page,1);
     if(capture){
       await page.setViewportSize({width:1200,height:630});
+      await page.evaluate(()=>window.scrollTo(0,0));
       await page.clock.runFor(150);
       await viewport(page);
+      assert.equal(await page.evaluate(()=>scrollY),0);
       await page.screenshot({path:'public/preview.png'});
       assert.deepEqual(dim(await fs.readFile('public/preview.png')),[1200,630]);
       await page.setViewportSize({width:1440,height:900});

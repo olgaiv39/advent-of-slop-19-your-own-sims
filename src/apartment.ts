@@ -69,6 +69,9 @@ function pads(c: Context, box: Box,z: number,h: number,color: string) {
 function front(c: Context, x: number,y: number,w: number, z:number,h:number,color:string, edge?: string) {
   poly(c,[project(x,y,z),project(x+w,y,z),project(x+w,y,z+h),project(x,y,z+h)],color,edge);
 }
+function side(c: Context, x:number,y:number,d:number,z:number,h:number,color:string,edge?:string) {
+  poly(c,[project(x,y,z),project(x,y+d,z),project(x,y+d,z+h),project(x,y,z+h)],color,edge,.78);
+}
 function shadow(c: Context, box: Box) {
   const [x,y,w,d]=box;
   mat(c,[x-.09,y+.04,w+.18,d+.15],.002,'#352a2180');
@@ -158,7 +161,7 @@ function windowWall(c: Context, x:number,width:number,frame:string, frosted = fa
   solid(c,[x-.04,.006,width+.08,.14],.79,.075,'#e1c8a9');
 }
 
-function architecture(c: Context, p: Palette) {
+function architecture(c: Context, p: Palette, id: number) {
   solid(c, roomBox,-.24,.24,'#7c634d');
   for (const [b,tile,color] of [
     [[0,0,4.05,3.40],false,p.wood],[[4.06,0,2.95,3.41],true,p.tile],
@@ -175,6 +178,18 @@ function architecture(c: Context, p: Palette) {
   windowWall(c,.43,3.08,p.case);
   windowWall(c,4.44,2.20,p.case,true);
   windowWall(c,7.52,3.82,p.case);
+  for (const [x,w,z] of [[3.62,.35,1.30],[11.52,.31,1.20]] as const) {
+    front(c,x,.153,w,z,.64,'#735741','#e2c29b');
+    front(c,x+.03,.155,w-.06,z+.05,.54,'#ecdbbf');
+    if(id===0||id===1) {
+      for(let j=0;j<4;j++) line(c,project(x+.061+j*.043,.159,z+.13),project(x+.072+j*.04,.159,z+.43-(j%2)*.10),'#8f998b',.65);
+      line(c,project(x+.052,.158,z+.17),project(x+w-.05,.158,z+.21),'#a07963',.68);
+    } else {
+      const o=project(x+w*.48,.163,z+.34);
+      oval(c,...o,4.6,6.2,p.print,.31);
+      oval(c,o[0]-1.5,o[1]+3.1,2.25,4.4,p.case,-.32);
+    }
+  }
   for(const [x,y,w] of Object.values(layout.doors)) {
     mat(c,[x,y-.075,w,.15],.006,'#e5c7a6','#9a7a5a');
     for (const d of [0,w-.075]) solid(c,[x+d,y-.05,.075,.10],0,1.05,p.case);
@@ -274,7 +289,7 @@ function roomArt(id: number) {
   const prior=rooms.get(id);if(prior) return prior;
   const p=palettes[id]!;
   const floorLayer=document.createElement('canvas'); floorLayer.width=W;floorLayer.height=H;
-  architecture(floorLayer.getContext('2d')!,p);
+  architecture(floorLayer.getContext('2d')!,p,id);
   const layers:DrawItem[]=[];
   const piece=(box:Box,height:number,draw:(c:Context)=>void,at?:number)=>{
     const a=cached(box,height,draw);
@@ -353,11 +368,17 @@ function roomArt(id: number) {
   });
   piece(f.library,1.8,c=>{
     shadow(c,f.library);solid(c,f.library,0,1.54,id===3?'#936a46':p.case);
-    for(let i=0;i<4;i++) {
-      const z=.24+i*.30;
-      front(c,.29,5.99,.40,z,.24,'#332e28','#baa382');
-      for(let j=0;j<5;j++) front(c,.32+j*.065,5.994,.055,z+.02,.10+(i*3+j)%5*.019,
-        [p.rug,'#5b776f','#d3ac75','#bf9a89','#818456'][j]!);
+    for(let i=0;i<4+(id===3?1:0);i++) {
+      const z=.13+i*.267;
+      side(c,.723,4.84,1.04,z,.223,'#362f29','#c0a885');
+      for(let j=0;j<(id===3?12:9);j++) {
+        const d=id===3?.078:.104;
+        const y=4.88+j*d;
+        const tall=.11+(i*3+j)%5*.018;
+        const tone=[p.rug,'#5b776f','#d3ac75','#bf9a89','#818456'][j%5]!;
+        side(c,.73,y,d-.015,z+.01,tall,tone);
+        if (j%3===0) side(c,.734,y+.007,d-.029,z+.12,.012,'#ead2a7');
+      }
     }
   });
   piece(f.stereo,1.06,c=>{
