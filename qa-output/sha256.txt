@@ -1,0 +1,2 @@
+a9a34074302407f53f05bb6354ef975cd5faf7bd34c6892ea16dfffcad6fe0a6  public/preview.png
+fc9cbfa4bb3d3f98ada73c2895b85e93b9da83af43605159026a4798307cb0fd  qa-output/wednesday-summary.png
