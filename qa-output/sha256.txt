@@ -1,2 +1,2 @@
-0940d8211b714e94d9719bd0e6a3f654e76fd9a60c04fb5a262d7ca633e8115d  public/preview.png
+e436c2d530030ec67e7f4ce4ac633ff63050f7496b2db5e588ce84f4bf90793a  public/preview.png
 c5972bab73487e540d09fcdf1c7a0c53db6894af3c5e55081ebedfdec605ef67  qa-output/wednesday-summary.png
