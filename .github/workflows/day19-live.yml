@@ -1,0 +1,50 @@
+name: Verify the published Wednesday
+on:
+  push:
+    branches: [day19-validation]
+    paths: [.github/workflows/day19-live.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SITE: https://olgaiv39.github.io/advent-of-slop-19-your-own-sims
+      RELEASE: 1c545838bf1dbca106399ab185535b6985934b2d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+        env:
+          VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-19-your-own-sims
+      - name: Confirm the live application matches the release
+        run: |
+          set -euo pipefail
+          for asset in index.html preview.png favicon.png art/home.webp assets/*; do
+            if [[ "$asset" == 'assets/*' ]]; then
+              for file in dist/assets/*; do
+                path="${file#dist/}"
+                curl -fsSL "$SITE/$path?release=$RELEASE" -o "$RUNNER_TEMP/live-match"
+                cmp "$file" "$RUNNER_TEMP/live-match"
+              done
+            else
+              curl -fsSL "$SITE/$asset?release=$RELEASE" -o "$RUNNER_TEMP/live-match"
+              cmp "dist/$asset" "$RUNNER_TEMP/live-match"
+            fi
+          done
+          echo "Live HTML, preview, artwork, CSS and JavaScript match the release $RELEASE"
+      - name: Play the live GitHub Pages version in Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/day19-browser" playwright
+          export NODE_PATH="$RUNNER_TEMP/day19-browser/node_modules"
+          export CHROME_BIN="$(command -v google-chrome)"
+          if [ -z "$CHROME_BIN" ]; then
+            "$RUNNER_TEMP/day19-browser/node_modules/.bin/playwright" install --with-deps chromium
+          fi
+          PLAY_URL="$SITE/" node qa/day19.cjs
