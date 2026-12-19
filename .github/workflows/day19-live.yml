@@ -1,4 +1,4 @@
-name: Verify the published Wednesday
+name: Verify the published Warsaw apartments
 on:
   push:
     branches: [day19-validation]
@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 8
     env:
       SITE: https://olgaiv39.github.io/advent-of-slop-19-your-own-sims
-      RELEASE: 1c545838bf1dbca106399ab185535b6985934b2d
+      RELEASE: 21e8674f75d522d3dc22f830550d441eaf5bc90e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
