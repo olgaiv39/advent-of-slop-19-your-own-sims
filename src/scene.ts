@@ -169,6 +169,20 @@ function anchor(p: Resident, venue: Venue, minute: number) {
   };
 }
 
+function speech(p: Resident, at: Venue, minute: number) {
+  const recent = p.memory.findLast(m => m.venue === at && minute - m.time < 11 && m.cast.length > 1);
+  if (recent) {
+    switch (recent.title) {
+      case 'An unexpected chess opponent': return 'One more game?';
+      case 'Between trams': return 'Were you waiting for this one, too?';
+      case 'They make it after all': return 'I’m glad you made it.';
+      case 'A chance encounter': return 'I was just thinking of you.';
+      case 'A familiar voice': return 'Do you have a minute?';
+    }
+  }
+  return p.task ? activity(p) : 'A quiet start';
+}
+
 export class Stage {
   private view: Venue | null = null;
   private source = '';
@@ -230,7 +244,7 @@ export class Stage {
         running && !this.reduced.matches ? now / 1000 : 0, placement.p.id === choice);
     }
     const lead = placements.find(p => p.p.id === choice) ?? placements[0];
-    const line = lead ? (lead.p.memory.findLast(m => m.venue === at && minute - m.time < 11 && m.cast.length > 1)?.title ?? activity(lead.p)) : '';
+    const line = lead ? speech(lead.p, at, minute) : '';
     this.thought.hidden = !lead;
     if (lead) {
       this.thought.style.left = `${Math.min(83, Math.max(17, lead.x / W * 100))}%`;

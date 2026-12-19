@@ -46,7 +46,7 @@ app.innerHTML = `
   <div class="layout">
     <div class="world">
       <div class="scene-head"><div><p class="eyebrow" id="district">POWIŚLE · WARSAW</p><h2 id="room-name">Marta’s apartment</h2></div>
-        <div class="scene-control"><button class="outline" type="button" id="follow" aria-pressed="true" hidden>Following Marta</button><button class="outline" id="map" type="button" aria-expanded="false">City overview <span aria-hidden="true">⌖</span></button></div></div>
+        <div class="scene-control"><button class="outline" type="button" id="follow" aria-pressed="true" hidden>Following Marta</button><button class="outline" id="map" type="button" aria-expanded="false">City overview <span aria-hidden="true">↗</span></button></div></div>
       <figure class="frame">
         <img id="scene-art" src="${artFor('home', 0)}" fetchpriority="high" width="1020" height="680" alt="Marta’s Warsaw apartment">
         <canvas id="canvas" width="1020" height="680" aria-hidden="true"></canvas>
@@ -62,8 +62,8 @@ app.innerHTML = `
     <aside class="sidebar">
       <section id="opening">
         <p class="eyebrow intro-label"><span></span> An ordinary day in Warsaw</p>
-        <h1>Meanwhile,<br>on a <em>Wednesday</em><span class="brand-dot">.</span></h1>
-        <p class="dek">Four lives. One city.<br>Twenty-four hours.</p>
+        <h1>Meanwhile,<br> on a <em>Wednesday</em><span class="brand-dot">.</span></h1>
+        <p class="dek">Four lives. One city.<br> Twenty-four hours.</p>
         <p class="description">Follow four neighbours through a winter Wednesday. Make a few decisions for them, or see where they go on their own.</p>
         <div class="start-actions"><button class="primary" id="start" type="button">Start Wednesday <span>↗</span></button><button class="outline" id="watch" type="button">Just watch</button></div>
       </section>

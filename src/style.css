@@ -184,10 +184,14 @@ h1 em { font-weight: 400; }
 .gain { color: #3a6a55; font: 600 0.65rem var(--mono); }
 
 @media (min-width: 1050px) and (max-height: 770px) {
-  .frame { width: min(100%, calc((100svh - 193px) * 1.5)); }
-  .places { width: min(100%, calc((100svh - 193px) * 1.5)); }
-  .scene-head { min-height: 40px; }
-  .layout { padding-top: 12px; }
+  .top { min-height: 53px; }
+  .layout { grid-template-columns: minmax(0, min(64%, calc(150svh - 342px))) minmax(0, 1fr); padding-top: 9px; }
+  .scene-head { min-height: 32px; margin-bottom: 7px; }
+  .places { margin-top: 4px; }
+  .places button { min-height: 30px; }
+  .cast { margin-top: 8px; }
+  .cast button { min-height: 44px; }
+  .cast .portrait { width: 34px; height: 34px; }
 }
 @media (max-width: 1000px) { .top { gap: 11px; } .clock { flex-direction: column; align-items: center; row-gap: 2px; } .sidebar { padding-left: 11px; } }
 @media (max-width: 760px) {
