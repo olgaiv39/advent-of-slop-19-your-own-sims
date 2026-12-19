@@ -6,6 +6,10 @@
 
 Follow four fictional Warsaw neighbours through Wednesday, 16 December 2026. Choose anyone in the cast and give them a task, or watch all four decide for themselves. Open the City overview for their current whereabouts. A full normal-speed day takes five minutes and fifty seconds. The browser saves progress locally and pauses play when the tab is hidden.
 
+Inside an apartment, click a piece of furniture or queue an activity from the sidebar. Use **Stay home today** to keep a resident in their apartment for remote work, meals, reading, and evening routines. The apartment remembers dishes, cups, lights, doors, clothing, and the workspace when you switch characters or reload.
+
+Procedural cutaways and a shared walkable floor plan keep actors, doorways, and furniture aligned. Each 160 × 200 cm bed uses the same proportions as its navigation footprint. The original illustrated city locations and their controls are still part of the day.
+
 The seeded, minute-by-minute TypeScript model ranks activities by needs, personality, location, recent behaviour, social ties, money and time. Tasks consume game time and affect later decisions. The midnight report and its downloadable illustration use recorded gameplay events. Reading counts completed reading sessions, and time together counts shared time at public locations. The release includes the model tests and a responsive Canvas 2D stage.
 
 ## Development
@@ -14,7 +18,7 @@ The seeded, minute-by-minute TypeScript model ranks activities by needs, persona
 pnpm install --frozen-lockfile
 pnpm dev
 pnpm build
-node --test tests/world.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## Sources and how it was made

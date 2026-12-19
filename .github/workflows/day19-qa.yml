@@ -1,4 +1,4 @@
-name: Verify Wednesday in Warsaw
+name: Verify the renovated apartments
 on:
   push:
     branches: [day19-validation]
@@ -20,7 +20,7 @@ jobs:
       - run: pnpm build
         env:
           VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-19-your-own-sims
-      - run: node --test tests/world.test.mjs
+      - run: node --test tests/*.test.mjs
       - name: Play the production build in desktop and mobile Chromium
         run: |
           npm install --prefix "$RUNNER_TEMP/day19-browser" playwright
@@ -47,12 +47,12 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add public/preview.png qa-output/*.jpg qa-output/parts qa-output/sha256.txt
-          git commit -m 'Capture desktop, mobile, and the Wednesday summary'
+          git commit -m 'Capture the renovated apartments and household activity'
           git push origin HEAD:day19-validation
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         if: always()
         with:
-          name: Meanwhile-Wednesday-browser-review
+          name: Meanwhile-Wednesday-apartment-review
           path: |
             public/preview.png
             qa-output/*.jpg

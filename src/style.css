@@ -251,3 +251,15 @@ h1 em { font-weight: 400; }
   #encounters { gap: 9px; }
 }
 @media (max-width: 350px) { .scene-control { max-width: 108px; } .places button { font-size: 0.52rem; } .cast button { padding: 3px; } }
+
+#home-queue {
+  padding: 5px 0 3px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--line);
+  font-size: .64rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+#home-queue > div + div { display: flex; flex-wrap: wrap; column-gap: 9px; }
+#home-queue .queue-label { color: var(--ink); font-weight: 720; margin-right: 3px; }
+#home-queue .link-button[aria-pressed='true'] { color: #355a49; }

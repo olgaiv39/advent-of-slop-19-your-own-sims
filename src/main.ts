@@ -72,7 +72,7 @@ app.innerHTML = `
         <div id="needs" class="needs"></div>
         <div id="goals" class="goals"></div>
         <div class="controls-heading"><h3>What next?</h3><span id="activity"></span></div>
-        <p class="action-status" id="action-status" role="status"></p>
+        <div id="home-queue" hidden></div><p class="action-status" id="action-status" role="status"></p>
         <div id="quick" class="action-list"></div>
         <details id="more"><summary>More actions</summary><div id="actions" class="action-list"></div></details>
         <div id="invite-to" hidden></div>
@@ -208,8 +208,9 @@ function instruct(id: Action, partner?: 0 | 1 | 2 | 3) {
   }
   sync(performance.now());
   const p = chosen();
+  const previous = p.home.queue.length;
   if (command(day, p, id, partner)) {
-    set('action-status', `${people[choice]!.name} · ${activity(p)}`);
+    set('action-status', p.home.queue.length > previous ? `Queued · ${actions[id].label}` : `${people[choice]!.name} · ${activity(p,day.time)}`);
     follow = true;
     actionFor = null;
     save();
@@ -242,7 +243,14 @@ function renderPanel(p: Resident) {
   }).join('') + `<div class="budget"><span>Budget</span><strong>${p.money} zł</strong></div>`);
   markup('goals', `<h3>Today’s intentions</h3><div><span class="check ${p.work >= d.target ? 'complete' : ''}"></span><span>${d.ambition}</span><small>${Math.min(100, Math.floor(p.work / d.target * 100))}%</small></div>
     <div><span class="check ${p.goal ? 'complete' : ''}"></span><span>${d.pastime}</span></div>`);
-  set('activity', activity(p));
+  set('activity', activity(p,day.time));
+  const queue = p.home.queue;
+  element('home-queue').hidden = watch || (location(p)!=='home' && !p.home.stay && !queue.length);
+  if (!element('home-queue').hidden) {
+    markup('home-queue', `<div><span class="queue-label">Next</span> <span>${queue.length ? queue.map(id => actions[id].label).join(' → ') : 'Autonomous'}</span></div>
+      <div><button type="button" class="link-button" id="stay-home" aria-pressed="${p.home.stay}">${p.home.stay ? 'Stay-home day ✓' : 'Stay home today'}</button>
+      ${queue.length ? '<button type="button" class="link-button" id="cancel-next">Cancel next</button><button type="button" class="link-button" id="autopilot">Clear queue</button>' : ''}</div>`);
+  }
   element('quick').hidden = watch;
   element('more').hidden = watch;
   if (!watch) {
@@ -251,7 +259,7 @@ function renderPanel(p: Resident) {
       'call', 'music',
     ])].slice(0, 5);
     markup('quick', quick.map(id => actionButton(p, id)).join(''));
-    if ((element('more') as HTMLDetailsElement).open) markup('actions', actionIds.filter(id => id !== 'meet' && (id !== 'event' || p.id === 3)).map(id => actionButton(p, id)).join(''));
+    if ((element('more') as HTMLDetailsElement).open) markup('actions', actionIds.filter(id => id !== 'meet' && id !== 'wake' && (id !== 'event' || p.id === 3)).map(id => actionButton(p, id)).join(''));
     const target = actionFor;
     element('invite-to').hidden = !target;
     if (target) markup('invite-to', `<p>${target === 'invite' ? 'Invite' : 'Call'} whom?</p><div>${people.map((other, i) =>
@@ -263,7 +271,7 @@ function renderPanel(p: Resident) {
 
 function objectsFor(venue: Venue): Action[] {
   switch (venue) {
-    case 'home': return day.time >= 1000 ? ['dinner', 'rest', 'work'] : ['breakfast', 'work', 'shower'];
+    case 'home': return day.time >= 1040 ? ['dinner', 'dishes', 'readHome', 'sleep'] : ['breakfast', 'shower', 'coffeeHome', 'remote', 'outfit'];
     case 'cafe': return ['coffee', 'lunch'];
     case 'office': return ['work', 'meeting'];
     case 'street': return ['tram', 'coffee'];
@@ -273,7 +281,7 @@ function objectsFor(venue: Venue): Action[] {
 }
 
 function personLine(p: Resident) {
-  return `${location(p) === 'home' ? 'Home' : venues[location(p)].short} · ${activity(p)}`;
+  return `${location(p) === 'home' ? 'Home' : venues[location(p)].short} · ${activity(p,day.time)}`;
 }
 
 function render() {
@@ -307,14 +315,14 @@ function render() {
   set('follow', follow ? `Following ${people[choice]!.name}` : `Follow ${people[choice]!.name}`);
   element('follow').setAttribute('aria-pressed', String(follow));
   element('objects').hidden = mode === 'intro' || watch;
-  markup('objects', hotspots(scene, choice));
+  markup('objects', hotspots(scene, day.time, p.home.inBed));
   for (const [i, b] of portraitButtons.entries()) {
     const other = day.people[i]!;
     b.setAttribute('aria-pressed', String(i === choice));
     const label = b.querySelector('.person-state span')!;
     const where = b.querySelector('.person-state small')!;
     const dot = b.querySelector<HTMLElement>('.person-state i')!;
-    label.textContent = mode === 'intro' ? mood(other.needs.mood) : activity(other);
+    label.textContent = mode === 'intro' ? mood(other.needs.mood) : activity(other,day.time);
     where.textContent = mode === 'intro' ? '' : venues[location(other)].short;
     dot.dataset.mood = mood(other.needs.mood);
   }
@@ -448,6 +456,13 @@ app.addEventListener('click', event => {
       element('city').hidden = !element('city').hidden; element('map').setAttribute('aria-expanded', String(!element('city').hidden)); render(); break;
     case 'notice':
       if (currentNotice) { seenNotice = currentNotice.time; go(currentNotice.venue, currentNotice.cast[0]); } break;
+    case 'stay-home': {
+      const p=chosen(); p.home.stay=!p.home.stay;
+      if(p.home.stay && location(p)!=='home') instruct('rest');
+      render(); save(); break;
+    }
+    case 'cancel-next': chosen().home.queue.shift(); render(); save(); break;
+    case 'autopilot': chosen().home.queue=[]; render(); save(); break;
     case 'cancel-invite': actionFor = null; render(); break;
     case 'restart': if (window.confirm('Restart Wednesday from 06:30 with the same seed?')) fresh(day.seed); break;
     case 'same': fresh(day.seed); break;

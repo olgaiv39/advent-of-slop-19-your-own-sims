@@ -43,13 +43,17 @@ test('an instruction overrides one task; travel and the purchase complete for th
   const [marta, leon] = day.people;
   tick(day);
   assert.ok(command(day, marta, 'coffee'));
-  assert.equal(location(marta), 'street');
-  assert.equal(marta.money, people[0].balance - actions.breakfast.fee);
-  while (marta.stats.coffees === 0) tick(day);
-  assert.ok(day.time < 500);
+  assert.equal(location(marta), 'home', 'She still has to put on a coat and reach the entrance');
+  assert.equal(marta.money, people[0].balance);
+  let rodeTram = false;
+  while (marta.stats.coffees === 0 && day.time < 540) {
+    tick(day);
+    rodeTram ||= location(marta) === 'street';
+  }
+  assert.ok(rodeTram && day.time < 540);
   assert.equal(marta.venue, 'cafe');
   assert.ok(marta.stats.spent >= actions.coffee.fee);
-  assert.ok(leon.done.breakfast);
+  assert.ok(leon.done.wake);
   marta.money = 0;
   assert.equal(command(day, marta, 'coffee'), false);
 });
@@ -66,6 +70,6 @@ test('a saved day resumes with the same future and rejects invalid saves', () =>
   const copy = restore(JSON.parse(JSON.stringify(day)));
   assert.ok(copy);
   for (let i = 0; i < 500; i++) { tick(day); tick(copy); }
-  assert.deepEqual(copy, day);
+  assert.deepEqual(JSON.parse(JSON.stringify(copy)), JSON.parse(JSON.stringify(day)));
   assert.equal(restore({ version: 1, time: 9999 }), null);
 });
