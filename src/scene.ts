@@ -1,5 +1,7 @@
-import { actions, activity, location, people, venues } from './world';
+import { actions, activity, location, people, publicPosition, venues } from './world';
 import type { Action, Day, Resident, Venue } from './world';
+import { apartmentFrame, homeTargets, project } from './apartment';
+import type { Point, Pose } from './home';
 
 const W = 1020;
 const H = 680;
@@ -13,15 +15,6 @@ export const objects: Record<Venue, Spot[]> = {
   books: [{ x: 0.72, y: 0.73, label: 'Chess table', action: 'chess' }, { x: 0.34, y: 0.86, label: 'Bookshelves', action: 'read' }],
   gallery: [{ x: 0.55, y: 0.8, label: 'Winter exhibition', action: 'art' }],
 };
-function spots(at: Venue, owner: number) {
-  if (at !== 'home' || owner === 0) return objects[at];
-  const personal = [
-    null, [[0.59, 0.51], [0.26, 0.72], [0.76, 0.57]],
-    [[0.79, 0.70], [0.25, 0.68], [0.55, 0.59]],
-    [[0.76, 0.57], [0.26, 0.77], [0.48, 0.74]],
-  ][owner]!;
-  return objects.home.map((spot, i) => ({ ...spot, x: personal[i]![0]!, y: personal[i]![1]! }));
-}
 export function artFor(venue: Venue, id: number) {
   return `${base}art/${venue === 'home' && id ? `home-${id}` : venue}.webp`;
 }
@@ -98,75 +91,91 @@ export function paintPortrait(canvas: HTMLCanvasElement, id: number) {
   c.restore();
 }
 
-function drawPerson(c: CanvasRenderingContext2D, p: Resident, x: number, y: number, walking: boolean, t: number, chosen: boolean) {
+function drawPerson(c: CanvasRenderingContext2D, p: Resident, x: number, y: number, pose: Pose, t: number, chosen: boolean,
+  facing: Point = [1,0], mix = 1, prop?: 'meal' | 'cup', indoors = false) {
   const d = people[p.id];
-  const stride = walking ? Math.sin(t * 11 + p.id) * 4.5 : 0;
-  const bob = Math.sin(t * (walking ? 14 : 2.7) + p.id) * (walking ? 1.6 : 0.5);
+  const walking = pose === 'walk' || pose === 'carry';
+  const stool = ['sit','rise','eat','drink','type','read','talk'].includes(pose) || ((pose === 'phone' || pose === 'draw') && indoors && (p.task?.indoor?.current.destination === 'desk' || p.task?.indoor?.current.destination === 'sofa'));
+  const seat = stool ? pose==='rise' ? 1-mix : pose==='sit' ? mix : 1 : 0;
+  const stride = walking ? Math.sin(t * 11 + p.id) * 5.2 : 0;
+  const bob = Math.sin(t * (walking ? 14 : 2.7) + p.id) * (walking ? 1.65 : 0.45);
+  const clothes = indoors ? p.home.outfit : location(p)==='street' ? 'winter' : 'work';
+  const tone = clothes === 'sleepwear' ? ['#d7a28e','#98b6c3','#c297b9','#a8b48d'][p.id]!
+    : clothes === 'winter' ? ['#915544','#3d5b68','#665676','#606749'][p.id]! : d.color;
   c.save();
   c.translate(x, y);
-  c.scale(1.38, 1.38);
+  c.scale(indoors ? 1.22 : 1.38, indoors ? 1.22 : 1.38);
   oval(c, 2, 1, 13, 4.8, '#221a166a');
   if (chosen) {
-    c.strokeStyle = '#fbe5ad';
-    c.lineWidth = 1.1;
-    c.beginPath(); c.ellipse(0, 1, 15, 5.1, 0, 0, Math.PI * 2); c.stroke();
+    c.strokeStyle = '#fbe5ad'; c.lineWidth = 1.05;
+    c.beginPath(); c.ellipse(0, 1, 14, 4.8, 0, 0, Math.PI * 2); c.stroke();
   }
-  c.translate(0, bob);
-  for (const sign of [-1, 1]) {
-    const dip = stride * sign;
-    curve(c, sign === -1 ? '#454144' : '#2d343b', () => {
-      c.moveTo(sign * 5 - 4, -21);
-      c.lineTo(sign * 5 + 4, -20); c.lineTo(sign * 4 + dip + 3, -4);
-      c.lineTo(sign * 3 + dip - 2, -3); c.closePath();
-    });
-    oval(c, sign * 4 + dip + 1, -2.5, 4.3, 2.35, '#2b2427');
+  c.scale(facing[0]*59.4-facing[1]*24 < -.02 ? -1 : 1,1);
+  c.translate(0,bob);
+  c.lineCap='round'; c.lineJoin='round';
+  for (const sign of [-1,1]) {
+    const off=sign*5, dip=stride*sign;
+    const kneeX=off*.55+seat*9-dip*.35, kneeY=-10-seat*4+Math.max(0,dip)*.24;
+    const footX=sign*4+dip+seat*10, footY=-2.2;
+    c.strokeStyle=clothes==='sleepwear'?'#75717d':sign===-1?'#454144':'#2d343b';
+    c.lineWidth=6.4;
+    c.beginPath(); c.moveTo(off,-22+seat*7); c.lineTo(kneeX,kneeY); c.lineTo(footX,footY); c.stroke();
+    oval(c,footX+1.6,footY+.4,4.0,2.0,clothes==='sleepwear'?'#c2af9e':'#2b2427');
   }
-  curve(c, d.color, () => {
+
+  c.translate(-seat*1.5,seat*8);
+  c.rotate(pose==='stretch'?Math.sin(t*5)*.11:pose==='cook'||pose==='draw'?.08:0);
+  curve(c, tone, () => {
     c.moveTo(-11, -29); c.quadraticCurveTo(-9, -40, 0, -41);
-    c.quadraticCurveTo(10, -40, 10, -32); c.lineTo(8, -19); c.quadraticCurveTo(0, -16, -8, -20);
+    c.quadraticCurveTo(10, -40, 10, -32); c.lineTo(8, clothes==='winter'?-17:-21);
+    c.quadraticCurveTo(0, -16, -8, -20);
   });
   curve(c, '#f5e1c44a', () => {
-    c.moveTo(0, -40); c.quadraticCurveTo(-2, -30, -0.5, -20);
-    c.lineTo(4, -19); c.quadraticCurveTo(8, -29, 7, -36);
+    c.moveTo(0,-40); c.quadraticCurveTo(-2,-30,-.5,-20);c.lineTo(4,-19);c.quadraticCurveTo(8,-29,7,-36);
   });
-  oval(c, 0, -40.5, 4.1, 3.25, location(p) === 'street' ? '#e5c4a0' : d.skin);
-  c.lineCap = 'round';
-  c.lineWidth = 5.1;
-  c.strokeStyle = d.color;
-  c.beginPath();
-  c.moveTo(-8, -36); c.quadraticCurveTo(-12.2, -32, -11 - stride * 0.49, -24);
-  c.moveTo(8, -35); c.quadraticCurveTo(12, -32, 10 + stride * 0.44, -24);
-  c.stroke();
-  oval(c, -11 - stride * 0.49, -24, 2.1, 2.55, d.skin);
-  oval(c, 10 + stride * 0.44, -24, 2.05, 2.45, d.skin);
-  c.save(); c.translate(0, -43); face(c, p.id); c.restore();
-  if (!walking && p.task?.id === 'coffee') {
-    c.fillStyle = '#f2dfbd'; c.fillRect(8.5, -29, 5, 5); oval(c, 11, -29, 2.4, 0.7, '#75503b');
-  } else if (!walking && (p.task?.id === 'read' || p.task?.id === 'work')) {
-    if (p.task?.id === 'read') {
-      curve(c, '#f5e8bd', () => { c.moveTo(4, -27); c.lineTo(8, -27); c.lineTo(13, -31); c.lineTo(17, -23); c.lineTo(8, -22); });
-    } else {
-      c.strokeStyle = '#e9c69e'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(13, -25); c.lineTo(16, -32); c.stroke();
-    }
+  oval(c,0,-40.5,4.1,3.2,clothes==='winter'?'#dfb789':d.skin);
+  if(clothes==='work'||clothes==='winter'){
+    c.strokeStyle='#e7d2a554';c.lineWidth=.85;c.beginPath();c.moveTo(2,-39);c.lineTo(3,-22);c.stroke();
+    if(clothes==='winter'){c.strokeStyle='#dfb789';c.lineWidth=2.3;c.beginPath();c.moveTo(2,-39);c.lineTo(5,-30);c.stroke();}
+  }
+  const beat=Math.sin(t*9+p.id);
+  let right:Point=[10-stride*.46,-24], left:Point=[-11+stride*.49,-24];
+  if(pose==='reach'||pose==='draw'||pose==='cook'||pose==='wash'){
+    right=[18+beat*2,-28+beat*1.5];left=[2,-25+beat];
+  } else if(pose==='type'){
+    right=[15+beat,-25+beat*.8];left=[6,-25-beat*.9];
+  } else if(pose==='eat'||pose==='drink'){
+    right=[10+beat*2,-32-Math.max(0,beat)*9];left=[1,-24];
+  } else if(pose==='talk'||pose==='phone'){
+    right=[9,-45];left=[-8,-26+beat];
+  } else if(pose==='carry'||pose==='read'){
+    right=[15,-28+beat*.55];left=[3,-26+beat*.55];
+  } else if(pose==='stretch'){
+    right=[17,-43+beat*4];left=[-15,-44+beat*4];
+  }
+  for(const [sign, hand] of [[-1,left],[1,right]] as const){
+    c.strokeStyle=tone;c.lineWidth=5.1;c.beginPath();c.moveTo(sign*8,-35);
+    c.quadraticCurveTo(sign*11+(hand[0]-sign*10)*.46, -31, ...hand);c.stroke();
+    oval(c,...hand,2.0,2.4,d.skin);
+  }
+  c.save();c.translate(0,-43);face(c,p.id);c.restore();
+  if(pose==='phone'||pose==='talk'){
+    c.fillStyle='#41474c';c.fillRect(right[0]-1,right[1]-5,3.5,6);
+  } else if(prop==='cup'||pose==='drink'){
+    c.fillStyle='#f2dfbd';c.fillRect(right[0],right[1]-4,5,4.7);oval(c,right[0]+2.5,right[1]-4,2.4,.7,'#785241');
+  } else if(prop==='meal'||pose==='eat'){
+    oval(c,right[0]-1,right[1]+1,8,2.2,'#efe0c2');oval(c,right[0]-2,right[1]+.3,4,1.3,'#b6844e');
+  } else if(pose==='read'){
+    curve(c,'#f5e8bd',()=>{c.moveTo(4,-27);c.lineTo(8,-28);c.lineTo(13,-32);c.lineTo(17,-26);c.lineTo(8,-24);});
+  } else if(pose==='draw'||pose==='cook'){
+    c.strokeStyle='#e9c69e';c.lineWidth=1.2;c.beginPath();c.moveTo(...right);c.lineTo(right[0]+3,right[1]-6);c.stroke();
   }
   c.restore();
 }
 
 function anchor(p: Resident, venue: Venue, minute: number) {
-  const id = p.task?.id;
-  const tasks = spots(venue, p.id);
-  const selected = tasks.find(s => s.action === id || (s.action === 'breakfast' && id === 'dinner') || (s.action === 'read' && id === 'event'));
-  const x = selected?.x ?? (venue === 'home' ? 0.52 : 0.42 + p.id * 0.095);
-  const y = selected?.y ?? (venue === 'home' ? 0.77 : 0.79 + (p.id % 2) * 0.065);
-  const walking = p.task?.from !== undefined || (!!p.task && p.task.id !== 'sleep' && minute - p.task.start < 6);
-  const f = p.task ? Math.min(1, Math.max(0, (minute - p.task.start) / (p.task.from !== undefined ? p.task.end - p.task.start : 6))) : 1;
-  const easing = f * f * (3 - 2 * f);
-  const onStreet = p.task?.from !== undefined;
-  return {
-    x: (onStreet ? 0.18 + easing * 0.6 : x * easing + (0.28 + p.id * 0.11) * (1 - easing)) * W + (selected ? (p.id - 1.5) * 22 : 0),
-    y: (onStreet ? 0.87 + Math.sin(f * Math.PI) * 0.035 : y * easing + 0.91 * (1 - easing)) * H,
-    walking,
-  };
+  const near=publicPosition(p,venue,minute);
+  return {x:near.x*W,y:near.y*H,walking:p.task?.from!==undefined || (!!p.task && minute-p.task.start<6)};
 }
 
 function speech(p: Resident, at: Venue, minute: number) {
@@ -212,6 +221,27 @@ export class Stage {
     const c = this.canvas.getContext('2d')!;
     c.setTransform(this.canvas.width / W, 0, 0, this.canvas.height / H, 0, 0);
     c.clearRect(0, 0, W, H);
+    if (at === 'home') {
+      const occupant = day.people[choice];
+      const p = occupant && location(occupant)==='home' ? occupant : undefined;
+      const t = now / 1000;
+      const motion = running && !this.reduced.matches ? t : 0;
+      const home = apartmentFrame(c,p,choice,minute,motion,day.weather==='Light snow',
+        (x,y,pose,facing,mix,prop) => { if(p) drawPerson(c,p,x,y,pose,motion,true,facing,mix,prop,true); },
+        (x,y,angle) => {
+          c.save();c.translate(x,y+3);c.rotate(angle);c.scale(1.13,1.13);face(c,choice);c.restore();
+        });
+      this.thought.hidden = !home.marker;
+      if(p && home.marker){
+        const [x,y]=home.marker;
+        this.thought.style.left = `${Math.min(83,Math.max(17,x/W*100))}%`;
+        const height = home.pose==='sleep'||home.privacy ? 4.6 : 13.0;
+        this.thought.style.top = `${Math.max(9,y/H*100-height)}%`;
+        const line = activity(p,Math.floor(minute));
+        if(this.thought.textContent!==line) this.thought.textContent=line;
+      }
+      return;
+    }
     const dayLight = Math.min(1, Math.max(0, (minute - 420) / 160), Math.max(0, (1050 - minute) / 150));
     const night = Math.min(1, Math.max(0, (minute - 936) / 143));
     const sunset = Math.max(0, 1 - Math.abs(minute - 950) / 111);
@@ -237,10 +267,10 @@ export class Stage {
         if (at === 'street' || (y < H * 0.27 && x > W * 0.22 && x < W * 0.8)) c.fillRect(x, y, 1.7, 1.65);
       }
     }
-    const occupants = day.people.filter(p => at === 'home' ? p.id === choice && location(p) === 'home' : location(p) === at);
+    const occupants = day.people.filter(p => location(p) === at);
     const placements = occupants.map(p => ({ p, ...anchor(p, at, minute) })).sort((a, b) => a.y - b.y);
     for (const placement of placements) {
-      drawPerson(c, placement.p, placement.x, placement.y, running && placement.walking,
+      drawPerson(c, placement.p, placement.x, placement.y, running && placement.walking ? 'walk' : 'idle',
         running && !this.reduced.matches ? now / 1000 : 0, placement.p.id === choice);
     }
     const lead = placements.find(p => p.p.id === choice) ?? placements[0];
@@ -254,7 +284,12 @@ export class Stage {
   }
 }
 
-export function hotspots(at: Venue, owner: number) {
-  return spots(at, owner).map(spot =>
+export function hotspots(at: Venue, minute: number, inBed: boolean) {
+  const marks: Spot[] = at==='home' ? homeTargets.map(mark => {
+    const [x,y]=project(...mark.where,.20);
+    const action = mark.action==='tidy' ? inBed ? 'wake' : minute>=1140 ? 'sleep' : 'tidy' : mark.action;
+    return { x:x/W,y:y/H,label:mark.label,action:action as Action };
+  }) : objects[at];
+  return marks.map(spot =>
     `<button class="hotspot" type="button" data-action="${spot.action}" title="${spot.label} · ${actions[spot.action].label}" aria-label="${spot.label}" style="--x:${spot.x * 100}%;--y:${spot.y * 100}%"><span></span></button>`).join('');
 }
