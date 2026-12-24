@@ -181,8 +181,8 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
     await settledPaint(mobile);
     if(!capture){
       const og=await mobile.locator('meta[property="og:image"]').getAttribute('content');
-      assert.equal(og,url+'preview.png');
-      const p=await mobile.request.get(og); assert.ok(p.ok());
+      assert.equal(og, new URL('preview.png', process.env.PAGES_SITE_URL || url).href);
+      const p=await mobile.request.get(new URL('preview.png', url).href); assert.ok(p.ok());
       assert.deepEqual(dim(await p.body()),[1200,630]);
     }
     await mobile.close();
