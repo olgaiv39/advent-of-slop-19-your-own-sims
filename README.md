@@ -26,3 +26,7 @@ node --test tests/*.test.mjs
 - The [Advent starter](https://github.com/QuesmaOrg/advent-of-slop-template) supplies the badge and GitHub Pages workflow.
 - The original generated scenes are kept in `public/art/`. The prompts described gouache architectural cutaways of different Warsaw apartments, a café, a shared studio, a bookshop, a gallery, and a street with a red-and-yellow Warsaw tram. Buildings and venues are interpretive illustrations. Characters and moving overlays are drawn in Canvas with system fonts.
 - Built with OpenAI GPT-6 in Codex and OpenAI’s built-in image generation for the environment artwork. The image model version and exact token usage were unavailable.
+
+## Docker
+
+Run `docker compose up --build` to serve the production build locally. See the [Docker guide](docs/docker.md) for the port, development and validation commands.
