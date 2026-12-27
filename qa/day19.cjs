@@ -218,7 +218,9 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
       const newer = await current.evaluate(key => localStorage.getItem(key), storage);
       assert.equal(JSON.parse(newer).choice, 1);
       await stale.getByRole('button',{name:/Resume Wednesday/}).click();
-      await stale.getByText('Save changed in another tab · progress is in this tab').waitFor();
+      await stale.locator('#save-state').filter({
+        hasText: /^Save changed in another tab · progress is in this tab$/
+      }).waitFor();
       await stale.evaluate(() => window.dispatchEvent(new Event('pagehide')));
       assert.equal(await stale.evaluate(key => localStorage.getItem(key), storage), newer);
     } finally { await shared.close(); }
