@@ -43,7 +43,7 @@ jobs:
           VITE_SITE_URL: https://olgaiv39.github.io/advent-of-slop-19-your-own-sims
       - name: Run existing tests and reproducibility checks
         run: |
-          node --test tests/home.test.mjs tests/world.test.mjs
+          node --test tests/*.test.mjs
       - name: Verify the production build
         run: node scripts/verify-site.mjs build 'https://olgaiv39.github.io/advent-of-slop-19-your-own-sims' "$GITHUB_SHA"
       - name: Test the Pages-compatible production build

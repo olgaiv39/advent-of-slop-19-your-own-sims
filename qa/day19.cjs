@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const path = require('node:path');
 const { chromium } = require('playwright');
 const slug = 'advent-of-slop-19-your-own-sims';
 const url = process.env.PLAY_URL || `http://127.0.0.1:4173/${slug}/`;
@@ -147,6 +148,14 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
     }
     assert.equal(await page.locator('#recap article').count(),4);
     await download(page);
+    await page.evaluate(() => {
+      window.originalSummaryEncoding = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = callback => callback(null);
+    });
+    await page.getByRole('button',{name:/Download illustrated summary/}).click();
+    await page.getByText('The summary could not be downloaded. Please try again.').waitFor();
+    assert.ok(await page.getByRole('button',{name:/Download illustrated summary/}).isEnabled());
+    await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.originalSummaryEncoding; });
     await page.getByRole('button',{name:'Replay with the same seed'}).click();
     const replay=(await snapshot(page)).day;
     assert.equal(replay.time,390);
@@ -186,6 +195,33 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
       assert.deepEqual(dim(await p.body()),[1200,630]);
     }
     await mobile.close();
+
+    // Both tabs load the same synthetic checkpoint. One tab subsequently owns
+    // newer bytes, which a later start and pagehide in the other must preserve.
+    const shared = await browser.newContext();
+    try {
+      const current = await shared.newPage();
+      const stale = await shared.newPage();
+      current.on('pageerror', e => errors.push(e.message));
+      stale.on('pageerror', e => errors.push(e.message));
+      await current.goto(url);
+      const fixture = JSON.parse(await fs.readFile(path.join(__dirname, '../tests/fixtures/v1-midday.json'), 'utf8'));
+      await current.evaluate(([key, data]) => localStorage.setItem(key, JSON.stringify(data)), [storage, fixture]);
+      await current.reload();
+      await stale.goto(url);
+      await current.getByRole('button',{name:/Resume Wednesday/}).click();
+      await current.locator('[data-person="1"]').click();
+      await current.evaluate(() => {
+        const pause = document.querySelector('#pause[aria-label="Pause simulation"]');
+        pause?.click();
+      });
+      const newer = await current.evaluate(key => localStorage.getItem(key), storage);
+      assert.equal(JSON.parse(newer).choice, 1);
+      await stale.getByRole('button',{name:/Resume Wednesday/}).click();
+      await stale.getByText('Save changed in another tab · progress is in this tab').waitFor();
+      await stale.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+      assert.equal(await stale.evaluate(key => localStorage.getItem(key), storage), newer);
+    } finally { await shared.close(); }
     assert.deepEqual(errors,[]);
     console.log('Mobile verified 390 × 844 touch furniture, queues, apartment camera and city overview; no browser errors.');
   }finally{await browser.close();}

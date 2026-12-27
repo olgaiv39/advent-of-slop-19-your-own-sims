@@ -6,7 +6,7 @@ Use Node from `.nvmrc` and pnpm from `package.json` (pnpm@11.5.2). Install depen
 
 ## Checks
 
-- `node --test tests/home.test.mjs tests/world.test.mjs`
+- `node --test tests/*.test.mjs`
 
 CI validates the compiled HTML, repository-relative entry assets, Advent badge and social preview. Browser checks use Playwright 1.58.2 and the hosted Ubuntu Chrome build (the runner version is logged) at the GitHub Pages repository subpath. Browser checks cover 1440 × 900 and 390 × 844.
 - `PLAY_URL="$url" PAGES_SITE_URL="https://olgaiv39.github.io/$name/" node qa/day19.cjs`
