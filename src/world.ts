@@ -83,6 +83,14 @@ export type Day = {
 
 export const ids = [0, 1, 2, 3] as const;
 export const homeQueueLimit = 5;
+export const taskTiming = {
+  transitMinimum: 11,
+  transitVariation: 9,
+  transitDelay: 8,
+  workVariation: 18,
+  espressoDelay: 9,
+} as const;
+const mealRelief = (id: 'breakfast' | 'dinner' | 'lunch') => id === 'breakfast' ? 61 : 78;
 const actionIds = Object.keys(actions) as Action[];
 const clamp = (n: number) => Math.min(100, Math.max(0, n));
 const key = (a: PersonId, b: PersonId) => [a, b].sort().join('-');
@@ -240,10 +248,10 @@ function utility(day: Day, p: Resident, id: Action) {
 }
 
 function transit(day: Day, p: Resident, id: Action, at: Venue, partner?: PersonId) {
-  let duration = 11 + Math.floor(roll(day) * 9);
+  let duration = taskTiming.transitMinimum + Math.floor(roll(day) * taskTiming.transitVariation);
   if (!day.flags.delay && roll(day) < 0.19) {
     day.flags.delay = true;
-    duration += 8;
+    duration += taskTiming.transitDelay;
     p.needs.mood = clamp(p.needs.mood - 5);
     moment(day, 'A tram runs late', `${name(p.id)} spends eight extra minutes on the platform.`, 'street', [p.id], 3);
   }
@@ -263,7 +271,7 @@ function begin(day: Day, p: Resident, id: Action, at: Venue, partner?: PersonId)
     }
     return true;
   }
-  const time = actions[id].minutes + (id === 'work' ? Math.floor(roll(day) * 18) : 0);
+  const time = actions[id].minutes + (id === 'work' ? Math.floor(roll(day) * taskTiming.workVariation) : 0);
   const indoor = at === 'home' ? startRoutine(p.home, houseSteps(id, p.id, p.home, time, day.time), day.time) : null;
   if (at === 'home' && !indoor) return false;
   p.money -= fee;
@@ -271,7 +279,7 @@ function begin(day: Day, p: Resident, id: Action, at: Venue, partner?: PersonId)
   let duration = time;
   if (id === 'coffee' && !day.flags.machine && roll(day) < 0.32) {
     day.flags.machine = true;
-    duration += 9;
+    duration += taskTiming.espressoDelay;
     moment(day, 'The espresso machine sulks', `${name(p.id)} waits nine extra minutes for a coffee.`, at, [p.id], 2);
   }
   const task = { id, start: day.time, end: Math.min(midnight, indoor?.current.end ?? day.time + duration), at, partner };
@@ -315,7 +323,7 @@ function invite(day: Day, p: Resident, id?: PersonId) {
 
 export function consumeMeal(person: Resident, id: 'breakfast' | 'dinner', routine: Routine) {
   if (routine.mealServed) return;
-  person.needs.hunger = clamp(person.needs.hunger - (id === 'breakfast' ? 61 : 78));
+  person.needs.hunger = clamp(person.needs.hunger - mealRelief(id));
   routine.mealServed = true;
 }
 
@@ -375,7 +383,7 @@ function completed(day: Day, p: Resident, task: Task) {
   } else if (id === 'stretch') {
     n.energy += 8; n.mood += 4;
   } else if (id === 'breakfast' || id === 'dinner' || id === 'lunch') {
-    if (!task.indoor?.mealServed) n.hunger -= id === 'breakfast' ? 61 : 78;
+    if (!task.indoor?.mealServed) n.hunger -= mealRelief(id);
     n.mood += 5;
   } else if (id === 'work' || id === 'remote' || id === 'meeting') {
     const was = p.work;

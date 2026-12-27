@@ -1,6 +1,6 @@
-import { clearSegment, createHome, enterHome, getUpStep, houseSteps, layout, maxRoutePoints, positionOf, route, routePosition, walkable } from './home.ts';
+import { clearSegment, createHome, enterHome, getUpStep, houseSteps, layout, maxRoutePoints, positionOf, route, routePosition, snapDistance, travelMinutes, walkable } from './home.ts';
 import type { HomeState, Phase, Point, Routine, Step } from './home.ts';
-import { actions, consumeMeal, createDay, homeQueueLimit, ids, midnight, people, start, venues } from './world.ts';
+import { actions, consumeMeal, createDay, homeQueueLimit, ids, midnight, people, start, taskTiming, venues } from './world.ts';
 import type { Action, Day, Moment, PersonId, Resident, Task, Venue } from './world.ts';
 
 type Repair = () => void;
@@ -26,7 +26,7 @@ const point = (value: unknown): Point | undefined =>
   Array.isArray(value) && value.length === 2 && finite(value[0]) && finite(value[1]) ? [value[0], value[1]] : undefined;
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 // Routes can snap less than .015 units to a grid point at phase entry.
-const snapTolerance = .015 + 1e-8;
+const snapTolerance = snapDistance + 1e-8;
 const queuedAction = (value: unknown): value is Action => known(actions, value) && value !== 'wake' &&
   (actions[value].place === 'home' || actions[value].place === 'job');
 
@@ -42,8 +42,11 @@ function readHome(value: unknown, fallback: HomeState, owner: PersonId, minute: 
   const position = point(h.position);
   const facing = point(h.facing);
   const doors = record(h.doors);
-  const queue = [...new Set(list(h.queue).filter((id): id is Action => queuedAction(id) && (id !== 'sketch' || owner === 2)))]
-    .slice(0, homeQueueLimit);
+  const queue: Action[] = [];
+  for (const id of list(h.queue)) {
+    if (queuedAction(id) && (id !== 'sketch' || owner === 2) && !queue.includes(id)) queue.push(id);
+    if (queue.length === homeQueueLimit) break;
+  }
   if (!Array.isArray(h.queue) || queue.length !== h.queue.length) repair();
   return {
     position: recovered(position && walkable(position) ? position : undefined, fallback.position, repair),
@@ -99,7 +102,7 @@ function stepMatches(raw: unknown, step: Step) {
 function recipeFor(raw: unknown[], action: Action | 'leave', resident: Resident, minute: number) {
   const home = resident.home;
   // These recipe choices depend on state at action start, which can change during the routine.
-  const variants = action === 'work' ? Array.from({ length: 18 }, (_, extra) => houseSteps(action, resident.id, home, actions.work.minutes + extra, minute))
+  const variants = action === 'work' ? Array.from({ length: taskTiming.workVariation }, (_, extra) => houseSteps(action, resident.id, home, actions.work.minutes + extra, minute))
     : action === 'wake' ? [false, true].map(snooze => houseSteps(action, resident.id, { ...home, snooze }, actions.wake.minutes, minute))
     : action === 'coffeeHome' ? ([0, 1, 2] as const).map(cup => houseSteps(action, resident.id, { ...home, cup, brewed: minute - 36 }, actions.coffeeHome.minutes, minute))
     : [houseSteps(action, resident.id, home, action === 'leave' ? 0 : actions[action].minutes, minute)];
@@ -134,7 +137,7 @@ function readPhase(raw: unknown, step: Step, earliest: number, minute: number, p
     points.push(next);
   }
   if (Math.abs(length - path.length) > 1e-8 || distance(points.at(-1)!, positionOf(step.destination)) > snapTolerance ||
-      phase.arrive !== phase.start + Math.ceil(path.length / .95) || phase.end !== phase.arrive + step.minutes || phase.end <= minute) return;
+      phase.arrive !== phase.start + travelMinutes(path.length) || phase.end !== phase.arrive + step.minutes || phase.end <= minute) return;
   const shortest = route(points[0]!, step.destination);
   if (!shortest || !needsConnectorRepair && length > shortest.length + snapTolerance) return;
   const current: Phase = { ...step, start: phase.start, arrive: phase.arrive, end: phase.end, route: { points, length: path.length } };
@@ -160,14 +163,18 @@ function readTask(raw: unknown, resident: Resident, minute: number, position: Po
   if (task.from !== undefined) {
     const travel = end - began;
     return task.indoor === undefined && known(venues, task.from) && task.from === resident.venue && task.from !== at &&
-      travel >= 11 && travel <= 27 ? { ...base, from: task.from } : recovered(undefined, null, repair);
+      travel >= taskTiming.transitMinimum && travel < taskTiming.transitMinimum + taskTiming.transitVariation + taskTiming.transitDelay
+      ? { ...base, from: task.from } : recovered(undefined, null, repair);
   }
 
   if (task.indoor === undefined) {
     // Pre-apartment v1 records used timed tasks at home. They remain valid on subsequent saves.
-    const extra = id === 'work' ? 17 : id === 'coffee' ? 9 : 0;
-    return at === resident.venue && end >= Math.min(midnight, began + actions[id].minutes) &&
-      end <= Math.min(midnight, began + actions[id].minutes + extra) ? base : recovered(undefined, null, repair);
+    const nominalEnd = began + actions[id].minutes;
+    const minEnd = Math.min(midnight, nominalEnd);
+    const validEnd = end === minEnd ||
+      id === 'work' && end > minEnd && end <= Math.min(midnight, nominalEnd + taskTiming.workVariation - 1) ||
+      id === 'coffee' && end === Math.min(midnight, nominalEnd + taskTiming.espressoDelay);
+    return at === resident.venue && validEnd ? base : recovered(undefined, null, repair);
   }
 
   const indoor = record(task.indoor);
@@ -183,8 +190,8 @@ function readTask(raw: unknown, resident: Resident, minute: number, position: Po
 
   let current = phase.current;
   if (!position || !walkable(position)) {
-    if (!walkable(phase.expected)) return recovered(undefined, null, repair);
-    resident.home.position = phase.expected;
+    resident.home.position = walkable(phase.expected) ? phase.expected :
+      current.route.points.reduce((best, point) => distance(phase.expected, point) < distance(phase.expected, best) ? point : best);
     repair();
   }
   if (phase.needsConnectorRepair) {
@@ -193,7 +200,7 @@ function readTask(raw: unknown, resident: Resident, minute: number, position: Po
     const remaining = route(resident.home.position, current.destination);
     if (!remaining) return recovered(undefined, null, repair);
     if (minute < current.arrive) {
-      const arrive = minute + Math.ceil(remaining.length / .95);
+      const arrive = minute + travelMinutes(remaining.length);
       current = { ...current, route: remaining, start: minute, arrive, end: arrive + current.minutes };
     } else {
       current = { ...current, route: { points: [phase.expected], length: 0 }, start: current.arrive };
@@ -262,6 +269,10 @@ function readResident(raw: Record<string, unknown>, fallback: Resident, minute: 
   if (raw.task && !resident.task) {
     home.doors.bath = true;
     home.monitor = false;
+  }
+  if (!resident.task?.indoor && !route(home.position, 'entry')) {
+    home.position = positionOf(home.inBed ? 'bed' : 'entry');
+    repair();
   }
   return resident;
 }

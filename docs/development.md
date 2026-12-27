@@ -13,6 +13,12 @@ CI validates the compiled HTML, repository-relative entry assets, Advent badge a
 
 To run the smoke test locally, install `playwright@1.58.2` with npm in a temporary directory, run its `playwright install chromium`, and set `NODE_PATH` to that directory’s `node_modules`. Build the site, copy `dist` into a directory named `advent-of-slop-19-your-own-sims` under the HTTP server root, and run `node scripts/ci-browser.cjs http://127.0.0.1:4173/advent-of-slop-19-your-own-sims/`. Set `VITE_SITE_URL` to the canonical Pages URL when building for release.
 
+## Save compatibility
+
+The browser key and v1 checkpoint format remain supported. Older checkpoints without apartment state receive the historical home defaults. In-progress meal cleanup from older v1 saves receives consumption credit once. Nested damage can be repaired per resident while retaining the rest of the day. The original bytes remain in storage until the player agrees to replace them if a repair discarded invalid data or the version cannot be loaded.
+
+Automatic saves check the last observed storage value before writing. A failed read or an external change protects the existing value. The comparison and write are separate localStorage operations, so simultaneous writes can still race. Reproduce storage and migration checks with the model suite above and disposable browser contexts.
+
 ## Review and release
 
 Open a pull request targeting main. Initial topic-branch pushes run the build and model checks. Full browser checks run on pull requests, manual CI, deployment builds and reruns of topic-branch CI. CI evidence is attached to the workflow run. Use the manual CI audit input when reviewing pnpm advisories.

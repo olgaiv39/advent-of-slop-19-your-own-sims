@@ -83,6 +83,8 @@ export const positionOf = (anchor: Anchor) => canonical[anchor];
 const directions: Point[] = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]];
 export type Route = { points: Point[]; length: number };
 export const maxRoutePoints = points.length + 2; // Grid nodes, an off-grid origin and an optional bend.
+export const snapDistance = .015;
+export const travelMinutes = (distance: number) => Math.ceil(distance / .95);
 
 function gridEntry(from: Point): { node: number; bend?: Point } | undefined {
   const direct = nearest(from, true);
@@ -109,7 +111,7 @@ export function route(from: Point, target: Anchor): Route | null {
   const entry = gridEntry(from), goal = nearest(anchors[target]);
   if (!entry || goal < 0) return null;
   const start = entry.node;
-  if (start === goal && length(from, points[goal]!) < .015) return { points: [from], length: 0 };
+  if (start === goal && length(from, points[goal]!) < snapDistance) return { points: [from], length: 0 };
   const costs = new Float32Array(points.length).fill(Infinity);
   const closed = new Uint8Array(points.length);
   const previous = new Int16Array(points.length).fill(-1);
@@ -128,7 +130,7 @@ export function route(from: Point, target: Anchor): Route | null {
       for (let n = here; n >= 0; n = previous[n]!) path.push(points[n]!);
       path.reverse();
       if (entry.bend) path.unshift(from, entry.bend);
-      else if (length(from, path[0]!) >= .015) path.unshift(from);
+      else if (length(from, path[0]!) >= snapDistance) path.unshift(from);
       const simplified: Point[] = [];
       for (const p of path) {
         const a = simplified.at(-2), b = simplified.at(-1);
@@ -252,7 +254,7 @@ export function houseSteps(id: string, owner: number, h: HomeState, duration: nu
 function makePhase(h: HomeState, next: Step, at: number): Phase | null {
   const path = route(h.position, next.destination);
   if (!path) return null;
-  const arrive = at + Math.ceil(path.length / .95);
+  const arrive = at + travelMinutes(path.length);
   return { ...next, route: path, start: at, arrive, end: arrive + next.minutes };
 }
 
