@@ -45,7 +45,24 @@ const points: Point[] = Array.from({ length: columns * rows }, (_, i) =>
   [((i % columns) + .5) * spacing, (Math.floor(i / columns) + .5) * spacing]);
 const blocked = Uint8Array.from(points, p => Number(!walkable(p)));
 const length = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const nearest = ([x, y]: Point) => {
+
+function axisInterval(start: number, end: number, low: number, high: number): Point {
+  if (start === end) return start > low && start < high ? [-Infinity, Infinity] : [Infinity, -Infinity];
+  const a = (low - start) / (end - start);
+  const b = (high - start) / (end - start);
+  return [Math.min(a, b), Math.max(a, b)];
+}
+
+export function clearSegment(a: Point, b: Point, padding = radius) {
+  return walkable(a) && walkable(b) && !obstacles.some(([x, y, w, h]) => {
+    const [left, right] = axisInterval(a[0], b[0], x - padding, x + w + padding);
+    const [top, bottom] = axisInterval(a[1], b[1], y - padding, y + h + padding);
+    return Math.max(0, left, top) < Math.min(1, right, bottom) - 1e-10;
+  });
+}
+
+const nearest = (origin: Point, connect = false) => {
+  const [x, y] = origin;
   const cx = Math.floor(x / spacing), cy = Math.floor(y / spacing);
   let nearest = -1, distance = Infinity;
   for (let j = Math.max(0, cy - 3); j <= Math.min(rows - 1, cy + 3); j++) {
@@ -53,7 +70,10 @@ const nearest = ([x, y]: Point) => {
       const index = j * columns + i;
       const p = points[index]!;
       const dist = (p[0] - x) ** 2 + (p[1] - y) ** 2;
-      if (!blocked[index] && dist < distance) { nearest = index; distance = dist; }
+      if (!blocked[index] && dist < distance && (!connect || clearSegment(origin, p))) {
+        nearest = index;
+        distance = dist;
+      }
     }
   }
   return nearest;
@@ -62,10 +82,33 @@ const canonical = Object.fromEntries(Object.entries(anchors).map(([name, p]) => 
 export const positionOf = (anchor: Anchor) => canonical[anchor];
 const directions: Point[] = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]];
 export type Route = { points: Point[]; length: number };
+export const maxRoutePoints = points.length + 2; // Grid nodes, an off-grid origin and an optional bend.
+
+function gridEntry(from: Point): { node: number; bend?: Point } | undefined {
+  const direct = nearest(from, true);
+  if (direct >= 0) return { node: direct };
+  // A legal imported point can sit in a narrow strip between obstacles
+  // with no straight line to a grid cell. Try an axis-aligned bend before A*.
+  let best: { node: number; bend: Point } | undefined;
+  let shortest = Infinity;
+  for (const [node, target] of points.entries()) {
+    if (blocked[node]) continue;
+    const cost = Math.abs(from[0] - target[0]) + Math.abs(from[1] - target[1]);
+    if (cost >= shortest) continue;
+    const bends: Point[] = [[from[0], target[1]], [target[0], from[1]]];
+    const bend = bends.find(point => clearSegment(from, point) && clearSegment(point, target));
+    if (!bend) continue;
+    best = { node, bend };
+    shortest = cost;
+  }
+  return best;
+}
 
 export function route(from: Point, target: Anchor): Route | null {
-  const start = nearest(from), goal = nearest(anchors[target]);
-  if (start < 0 || goal < 0) return null;
+  if (!walkable(from) || !Object.hasOwn(anchors, target)) return null;
+  const entry = gridEntry(from), goal = nearest(anchors[target]);
+  if (!entry || goal < 0) return null;
+  const start = entry.node;
   if (start === goal && length(from, points[goal]!) < .015) return { points: [from], length: 0 };
   const costs = new Float32Array(points.length).fill(Infinity);
   const closed = new Uint8Array(points.length);
@@ -84,7 +127,8 @@ export function route(from: Point, target: Anchor): Route | null {
       const path: Point[] = [];
       for (let n = here; n >= 0; n = previous[n]!) path.push(points[n]!);
       path.reverse();
-      if (length(from, path[0]!) >= .015) path.unshift(from);
+      if (entry.bend) path.unshift(from, entry.bend);
+      else if (length(from, path[0]!) >= .015) path.unshift(from);
       const simplified: Point[] = [];
       for (const p of path) {
         const a = simplified.at(-2), b = simplified.at(-1);
@@ -111,9 +155,9 @@ export function route(from: Point, target: Anchor): Route | null {
 
 type Finish = 'wake' | 'casual' | 'work' | 'winter' | 'night' | 'dirty' | 'clear' | 'pour' | 'sip' | 'drain' |
   'computer' | 'screenOff' | 'book' | 'bookClosed' | 'drawing' | 'bedMade' | 'water' | 'privacy';
-type Step = { destination: Anchor; label: string; pose: Pose; minutes: number; finish?: Finish; carry?: 'meal' | 'cup'; };
+export type Step = { destination: Anchor; label: string; pose: Pose; minutes: number; finish?: Finish; carry?: 'meal' | 'cup'; };
 export type Phase = Step & { route: Route; start: number; arrive: number; end: number };
-export type Routine = { steps: Step[]; index: number; current: Phase };
+export type Routine = { steps: Step[]; index: number; current: Phase; mealServed?: true };
 export type HomeState = {
   position: Point; facing: Point; outfit: Clothes; inBed: boolean; bedMade: boolean; dishes: number;
   cup: 0 | 1 | 2 | 3; brewed: number; cupAt: 'coffee' | 'desk' | 'dining'; monitor: boolean; book: boolean;
@@ -129,6 +173,7 @@ export function createHome(snooze = false): HomeState {
 
 const step = (destination: Anchor, label: string, pose: Pose, minutes: number, finish?: Finish, carry?: Step['carry']): Step =>
   ({ destination, label, pose, minutes, finish, carry });
+export const getUpStep = () => step('bed', 'Getting out of bed', 'wake', 3, 'wake');
 const sink = (label: string, pose: Pose = 'wash', mins = 6) => step('basin', label, pose, mins);
 const exitBath = () => step('bathExit', 'Leaving the bathroom', 'turn', 2);
 const seated = (at: Anchor, label: string, pose: Pose, mins: number, finish?: Finish) => [
@@ -212,7 +257,7 @@ function makePhase(h: HomeState, next: Step, at: number): Phase | null {
 }
 
 export function startRoutine(h: HomeState, steps: Step[], at: number): Routine | null {
-  if (h.inBed && steps[0]?.pose !== 'sleep') steps = [step('bed', 'Getting out of bed', 'wake', 3, 'wake'), ...steps];
+  if (h.inBed && steps[0]?.pose !== 'sleep') steps = [getUpStep(), ...steps];
   const first = steps[0];
   const phase = first && makePhase(h, first, at);
   return phase ? { steps, index: 0, current: phase } : null;
@@ -274,7 +319,7 @@ function effect(h: HomeState, phase: Phase, at: number) {
   }
 }
 
-export function runRoutine(h: HomeState, r: Routine, at: number): 'active' | 'finished' | 'blocked' {
+export function runRoutine(h: HomeState, r: Routine, at: number, onFinish?: (step: Phase) => void): 'active' | 'finished' | 'blocked' {
   const phase = r.current;
   const view = homeView(h, r, at);
   const before = h.position;
@@ -291,6 +336,7 @@ export function runRoutine(h: HomeState, r: Routine, at: number): 'active' | 'fi
   }
   if (at < phase.end) return 'active';
   effect(h, phase, at);
+  onFinish?.(phase);
   r.index++;
   const next = r.steps[r.index];
   if (!next) return 'finished';

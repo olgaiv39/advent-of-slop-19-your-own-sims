@@ -1,32 +1,33 @@
 import './style.css';
-import { actions, activity, available, command, createDay, friendships, highlight, location, midnight, minutesPerSecond, mood, people, restore, start, tick, timeText, venues } from './world';
-import type { Action, Day, Moment, Need, Resident, Venue } from './world';
+import { actions, activity, available, command, createDay, friendships, highlight, location, midnight, mood, people, tick, timeText, venues } from './world';
+import type { Action, Moment, Need, PersonId, Resident, Venue } from './world';
 import { artFor, hotspots, paintPortrait, Stage } from './scene';
+import { createSaveStorage, saveKey } from './save-storage';
+import type { SaveStatus } from './save-storage';
+import { createSessionClock } from './session-clock';
+import { createReportExport, downloadReport, narrative } from './report';
 
 const app = document.querySelector<HTMLElement>('#app')!;
-const storage = 'meanwhile-warsaw-v1';
 const initial = 16122026;
 const roomIds = Object.keys(venues) as Venue[];
 const speeds = [1, 2, 5] as const;
 const actionIds = Object.keys(actions) as Action[];
-let saved: Day | null = null;
-let choice = 0;
-let speed: 1 | 2 | 5 = 1;
+const storage = createSaveStorage(() => window.localStorage);
+function openSession() {
+  const opened = storage.load();
+  const checkpoint = 'checkpoint' in opened ? opened.checkpoint : undefined;
+  return { initialKind: opened.kind, hasSave: !!checkpoint, day: checkpoint?.day ?? createDay(initial),
+    choice: checkpoint?.choice ?? 0, speed: checkpoint?.speed ?? 1 };
+}
+let { initialKind, hasSave, day, choice, speed } = openSession();
 let follow = true;
 let scene: Venue = 'home';
 let watch = false;
-try {
-  const data = JSON.parse(localStorage.getItem(storage) ?? 'null');
-  saved = restore(data?.day);
-  if (saved && Number.isInteger(data.choice) && data.choice >= 0 && data.choice < 4) choice = data.choice;
-  if (saved && speeds.includes(data.speed)) speed = data.speed;
-} catch { /* The simulation works in memory when storage is unavailable. */ }
-let day = saved ?? createDay(initial);
 let mode: 'intro' | 'day' | 'end' = 'intro';
 let running = false;
-let last = performance.now();
-let carry = 0;
-let lastSaved = day.time;
+const clock = createSessionClock(performance.now());
+let lastSaveAttempt = day.time;
+const exporter = createReportExport(snapshot => downloadReport(snapshot, artFor('home', 0), paintPortrait));
 let drawnMode = '';
 let currentNotice: Moment | undefined;
 let seenNotice = -1;
@@ -66,6 +67,7 @@ app.innerHTML = `
         <p class="dek">Four lives. One city.<br> Twenty-four hours.</p>
         <p class="description">Follow four neighbours through a winter Wednesday. Make a few decisions for them, or see where they go on their own.</p>
         <div class="start-actions"><button class="primary" id="start" type="button">Start Wednesday <span>↗</span></button><button class="outline" id="watch" type="button">Just watch</button></div>
+        <p id="opening-save-state" class="action-status" role="status" hidden></p>
       </section>
       <section id="activities" hidden>
         <div class="who"><canvas id="chosen-face" width="120" height="120" aria-hidden="true"></canvas><div><h2 id="chosen-name"></h2><p id="chosen-role"></p></div><button id="spectate" class="outline" type="button">Watch</button></div>
@@ -76,7 +78,7 @@ app.innerHTML = `
         <div id="quick" class="action-list"></div>
         <details id="more"><summary>More actions</summary><div id="actions" class="action-list"></div></details>
         <div id="invite-to" hidden></div>
-        <div class="side-footer"><button id="restart" class="link-button" type="button">Restart day</button><span id="save-state"></span></div>
+        <div class="side-footer"><button id="restart" class="link-button" type="button">Restart day</button><span id="save-state" role="status"></span><button id="replace-save" class="link-button" type="button" hidden>Replace save</button></div>
       </section>
       <section id="feed" hidden><div class="feed-heading"><h2>Elsewhere today</h2><span id="feed-count"></span></div><div id="feed-items"></div></section>
     </aside>
@@ -93,6 +95,8 @@ app.innerHTML = `
   <div id="recap"></div>
   <div id="encounters"></div>
   <div class="ending-actions"><button class="primary" id="another" type="button">Play another Wednesday <span>↗</span></button><button class="outline" id="same" type="button">Replay with the same seed</button><button class="outline" id="export" type="button">Download illustrated summary ↓</button></div>
+  <p id="report-status" class="action-status" role="status" hidden></p>
+  <div id="ending-save" class="side-footer" hidden><span id="ending-save-state" role="status"></span><button id="replace-ending-save" class="link-button" type="button" hidden>Replace save</button></div>
 </section>
 <footer class="footer"><span>Advent of AI Slop · Day 19</span><span>Made-up neighbours. A familiar city.</span></footer>
 `;
@@ -113,26 +117,39 @@ const placeButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-pla
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-speed]')];
 for (const [i, button] of portraitButtons.entries()) paintPortrait(button.querySelector('canvas')!, i);
 
-function save() {
-  if (mode === 'intro') return;
-  lastSaved = day.time;
-  try {
-    localStorage.setItem(storage, JSON.stringify({ day, choice, speed }));
-    set('save-state', 'Saved on this device');
-  } catch {
-    set('save-state', 'Save unavailable');
+const saveMessages: Record<Exclude<SaveStatus, 'cancelled'>, string> = {
+  saved: 'Saved on this device',
+  unavailable: 'Save unavailable · progress is in this tab',
+  protected: 'Existing save kept · progress is in this tab',
+  conflict: 'Save changed in another tab · progress is in this tab',
+};
+
+function showSaveStatus(status: SaveStatus) {
+  if (status === 'cancelled') return;
+  const replace = status === 'conflict' || status === 'protected';
+  set('save-state', saveMessages[status]);
+  set('ending-save-state', saveMessages[status]);
+  element('ending-save').hidden = status === 'saved';
+  for (const id of ['replace-save', 'replace-ending-save']) {
+    const button = element<HTMLButtonElement>(id);
+    button.hidden = !replace && status !== 'unavailable';
+    button.dataset.replace = String(replace);
+    set(id, replace ? 'Replace save' : 'Try saving again');
   }
 }
 
+function save(replace = false) {
+  if (mode === 'intro') return;
+  lastSaveAttempt = day.time;
+  showSaveStatus(storage.write({ day, choice, speed }, replace ? () =>
+    window.confirm('Replace the existing saved Wednesday with the progress in this tab?') : undefined));
+}
+
 function sync(now: number) {
-  const delta = now - last;
-  last = now;
-  if (!running || mode !== 'day') return;
-  carry += delta * speed * minutesPerSecond / 1000;
-  while (carry >= 1 && day.time < midnight) {
-    carry--;
-    tick(day);
-  }
+  const playing = running && mode === 'day';
+  const minutes = clock.advance(now, speed, playing);
+  if (!playing) return;
+  for (let i = 0; i < minutes && day.time < midnight; i++) tick(day);
   if (day.time === midnight) {
     running = false;
     mode = 'end';
@@ -140,7 +157,7 @@ function sync(now: number) {
     render();
     element('ending-heading').focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  } else if (day.time - lastSaved >= 15) {
+  } else if (day.time - lastSaveAttempt >= 15) {
     save();
   }
 }
@@ -165,9 +182,15 @@ function begin(spectator: boolean) {
 }
 
 function fresh(seed: number) {
+  running = false;
+  clock.reset(performance.now());
   day = createDay(seed);
-  carry = 0;
+  lastSaveAttempt = day.time;
+  exporter.reset();
+  element<HTMLButtonElement>('export').disabled = false;
+  element('report-status').hidden = true;
   seenNotice = -1;
+  currentNotice = undefined;
   actionFor = null;
   follow = true;
   choice = 0;
@@ -181,7 +204,7 @@ function fresh(seed: number) {
 function chosen() { return day.people[choice]!; }
 function sceneName() { return scene === 'home' ? `${people[choice]!.name}’s apartment` : venues[scene].name; }
 
-function choosePerson(i: number) {
+function choosePerson(i: PersonId) {
   choice = i;
   follow = true;
   actionFor = null;
@@ -190,7 +213,7 @@ function choosePerson(i: number) {
   save();
 }
 
-function go(place: Venue, i?: number) {
+function go(place: Venue, i?: PersonId) {
   if (i !== undefined) choice = i;
   follow = false;
   scene = place;
@@ -199,7 +222,7 @@ function go(place: Venue, i?: number) {
   render();
 }
 
-function instruct(id: Action, partner?: 0 | 1 | 2 | 3) {
+function instruct(id: Action, partner?: PersonId) {
   if (mode !== 'day' || watch) return;
   if ((id === 'invite' || id === 'call') && partner === undefined) {
     actionFor = id;
@@ -307,7 +330,7 @@ function render() {
     b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === speed));
   }
   if (mode === 'end') return;
-  if (mode === 'intro' && saved) element('start').innerHTML = `${saved.time === midnight ? 'Read Wednesday’s summary' : 'Resume Wednesday'} <span>↗</span>`;
+  if (mode === 'intro' && hasSave) element('start').innerHTML = `${day.time === midnight ? 'Read Wednesday’s summary' : 'Resume Wednesday'} <span>↗</span>`;
   const p = chosen();
   if (follow) scene = location(p);
   set('room-name', sceneName());
@@ -347,20 +370,13 @@ function render() {
   if (away) markup('notice', `<i>Meanwhile…</i><span>${esc(away.title)}</span><b aria-hidden="true">↗</b>`);
 }
 
-function narrative() {
-  const shared = day.events.findLast(e => e.weight >= 4 && e.cast.length > 1);
-  const own = day.events.findLast(e => e.weight >= 5 && e.cast.length === 1 && !shared?.cast.includes(e.cast[0]!));
-  return [shared?.detail ?? day.events.findLast(e => e.weight >= 3)?.detail, own?.detail].filter(Boolean).join(' ') ||
-    'The city settles into the quiet after midnight.';
-}
-
 const metricList = (p: Resident) => [
   ['Spent', `${p.stats.spent} zł`], ['Coffees', String(p.stats.coffees)], ['Reads', String(p.stats.books)],
   ['Chess', String(p.stats.chess)], ['Working', `${p.stats.work}m`], ['Together', `${p.stats.company}m`],
 ];
 
 function renderSummary() {
-  set('story', narrative());
+  set('story', narrative(day));
   markup('recap', day.people.map(p => {
     const d = people[p.id];
     const moment = highlight(day, p.id);
@@ -376,75 +392,15 @@ function renderSummary() {
   <section><h2>Connections</h2>${connections.length ? connections.map(t => `<p><strong>${t.names}</strong> · ${t.newer ? 'New friendship' : 'Closer friends'} <span class="gain">+${t.gain}</span></p>`).join('') : '<p>Everyone kept more or less to themselves.</p>'}</section>`);
 }
 
-function wrap(c: CanvasRenderingContext2D, text: string, x: number, y: number, w: number, line: number, max = 4) {
-  const lines: string[] = [];
-  let row = '';
-  for (const word of text.split(/\s+/)) {
-    const next = row ? row + ' ' + word : word;
-    if (row && c.measureText(next).width > w) {
-      lines.push(row);
-      row = word;
-    } else row = next;
-  }
-  if (row) lines.push(row);
-  lines.slice(0, max).forEach((value, i) => c.fillText(value + (i === max - 1 && lines.length > max ? '…' : ''), x, y + i * line));
-}
-
-async function exportSummary() {
-  const button = element<HTMLButtonElement>('export');
-  button.disabled = true;
-  try {
-    const photo = new Image();
-    photo.src = artFor('home', 0);
-    await photo.decode();
-    const card = document.createElement('canvas');
-    card.width = 1600; card.height = 1200;
-    const c = card.getContext('2d')!;
-    c.fillStyle = '#f6f1e7'; c.fillRect(0, 0, 1600, 1200);
-    c.drawImage(photo, 0, photo.height * 0.13, photo.width, photo.height * 0.63, 795, 0, 805, 440);
-    c.fillStyle = '#233b34'; c.fillRect(0, 0, 795, 440);
-    c.fillStyle = '#efc29c'; c.font = '22px system-ui'; c.fillText('WARSAW  /  16 DECEMBER 2026', 65, 77);
-    c.fillStyle = '#f9eee2'; c.font = '75px Georgia'; c.fillText('Meanwhile,', 65, 168);
-    c.font = 'italic 62px Georgia'; c.fillText('that Wednesday…', 65, 246);
-    c.font = '24px system-ui'; wrap(c, narrative(), 68, 308, 650, 34, 3);
-    for (const p of day.people) {
-      const col = p.id % 2, row = Math.floor(p.id / 2);
-      const x = 68 + col * 760, y = 494 + row * 319;
-      const d = people[p.id];
-      c.fillStyle = '#e0d9c9'; c.fillRect(x, y, 704, 1);
-      const portrait = document.createElement('canvas'); portrait.width = portrait.height = 116;
-      paintPortrait(portrait, p.id); c.drawImage(portrait, x, y + 22, 79, 79);
-      c.fillStyle = '#243b35'; c.font = '44px Georgia'; c.fillText(d.name, x + 101, y + 61);
-      c.fillStyle = '#65564b'; c.font = '21px system-ui'; c.fillText(d.role, x + 104, y + 91);
-      const best = highlight(day, p.id);
-      c.fillStyle = d.color; c.font = '27px Georgia'; c.fillText(best?.title ?? 'A quiet day', x, y + 147);
-      c.fillStyle = '#243b35'; c.font = '22px system-ui';
-      wrap(c, best?.detail ?? 'A day of familiar routines.', x, y + 187, 664, 28, 2);
-      c.font = '19px system-ui';
-      c.fillText(`Goals ${Number(p.work >= d.target) + Number(p.goal)}/2  ·  ${p.stats.spent} zł spent  ·  ${p.stats.coffees} coffees  ·  ${p.stats.books} reads  ·  ${p.stats.chess} chess`, x, y + 248);
-      c.fillText(`${p.stats.work}m working  ·  ${p.stats.company}m together`, x, y + 279);
-    }
-    c.fillStyle = '#614f45'; c.font = '18px system-ui'; c.fillText('MEANWHILE, ON A WEDNESDAY  ·  ADVENT OF AI SLOP', 68, 1167);
-    card.toBlob(blob => {
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const file = document.createElement('a');
-      file.download = 'meanwhile-that-wednesday.png';
-      file.href = url; file.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1200);
-    }, 'image/png');
-  } finally { button.disabled = false; }
-}
-
 app.addEventListener('click', event => {
   const b = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
   if (!b) return;
-  if (b.dataset.person !== undefined) choosePerson(Number(b.dataset.person));
+  if (b.dataset.person !== undefined) choosePerson(Number(b.dataset.person) as PersonId);
   if (b.dataset.place) go(b.dataset.place as Venue);
   if (b.dataset.speed) { sync(performance.now()); speed = Number(b.dataset.speed) as 1 | 2 | 5; changePlayback(true); save(); }
   if (b.dataset.action) instruct(b.dataset.action as Action);
-  if (b.dataset.jump) go(b.dataset.jump as Venue, b.dataset.owner === undefined ? undefined : Number(b.dataset.owner));
-  if (b.dataset.partner && actionFor) instruct(actionFor, Number(b.dataset.partner) as 0 | 1 | 2 | 3);
+  if (b.dataset.jump) go(b.dataset.jump as Venue, b.dataset.owner === undefined ? undefined : Number(b.dataset.owner) as PersonId);
+  if (b.dataset.partner && actionFor) instruct(actionFor, Number(b.dataset.partner) as PersonId);
   switch (b.id) {
     case 'start': begin(false); break;
     case 'watch': begin(true); break;
@@ -464,29 +420,52 @@ app.addEventListener('click', event => {
     case 'cancel-next': chosen().home.queue.shift(); render(); save(); break;
     case 'autopilot': chosen().home.queue=[]; render(); save(); break;
     case 'cancel-invite': actionFor = null; render(); break;
+    case 'replace-save':
+    case 'replace-ending-save': save(b.dataset.replace === 'true'); break;
     case 'restart': if (window.confirm('Restart Wednesday from 06:30 with the same seed?')) fresh(day.seed); break;
     case 'same': fresh(day.seed); break;
     case 'another': fresh(crypto.getRandomValues(new Uint32Array(1))[0]!); break;
-    case 'export': void exportSummary(); break;
+    case 'export': void exporter.run(day, state => {
+      element<HTMLButtonElement>('export').disabled = state === 'working';
+      element('report-status').hidden = state !== 'failed';
+      set('report-status', state === 'failed' ? 'The summary could not be downloaded. Please try again.' : '');
+    }); break;
   }
 });
 
 element('more').addEventListener('toggle', render);
-document.addEventListener('visibilitychange', () => { if (document.hidden && running) changePlayback(false); last = performance.now(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) changePlayback(false); clock.rebase(performance.now()); });
 window.addEventListener('pagehide', () => { sync(performance.now()); save(); });
+window.addEventListener('storage', event => {
+  if (event.key !== saveKey && event.key !== null) return;
+  const status = storage.check();
+  if (status !== 'ready') showSaveStatus(status);
+});
 document.addEventListener('keydown', e => {
   if (e.target instanceof HTMLButtonElement || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
   if (e.code === 'Space' && mode === 'day') { e.preventDefault(); changePlayback(!running); }
-  if (/^[1-4]$/.test(e.key) && mode !== 'end') choosePerson(Number(e.key) - 1);
+  if (/^[1-4]$/.test(e.key) && mode !== 'end') choosePerson((Number(e.key) - 1) as PersonId);
 });
 function loop(now: number) {
   const before = day.time;
   if (!document.hidden) {
     sync(now);
     if (day.time !== before) render();
-    if (mode !== 'end') stage.draw(day, scene, choice, now, day.time + carry, running);
+    if (mode !== 'end') stage.draw(day, scene, choice, now, day.time + clock.fraction, running);
   }
   requestAnimationFrame(loop);
+}
+const openingSaveNotice = {
+  valid: '',
+  missing: '',
+  repaired: 'Your saved Wednesday can continue with recovered data.',
+  corrupt: 'The existing save could not be read. You can play a new Wednesday in this tab.',
+  unsupported: 'This save belongs to another version. You can play a new Wednesday in this tab.',
+  unavailable: 'Saved progress is currently unavailable. You can play in this tab.',
+}[initialKind];
+if (openingSaveNotice) {
+  set('opening-save-state', openingSaveNotice);
+  element('opening-save-state').hidden = false;
 }
 render();
 requestAnimationFrame(loop);

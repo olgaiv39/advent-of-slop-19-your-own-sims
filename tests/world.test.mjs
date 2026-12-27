@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actions, command, createDay, friendships, highlight, location, midnight, people, restore, start, tick } from '../src/world.ts';
+import { actions, command, createDay, friendships, highlight, location, midnight, people, start, tick } from '../src/world.ts';
+import { restore } from '../src/save.ts';
 
 function play(seed) {
   const day = createDay(seed);

@@ -3,7 +3,7 @@ import type { HomeState, Routine } from './home.ts';
 
 export type Venue = 'home' | 'cafe' | 'office' | 'street' | 'books' | 'gallery';
 export type Need = 'energy' | 'hunger' | 'mood' | 'social' | 'creative';
-type PersonId = 0 | 1 | 2 | 3;
+export type PersonId = 0 | 1 | 2 | 3;
 type Scores = Record<Need, number>;
 
 export const start = 390;
@@ -62,7 +62,12 @@ export const actions = {
   meet: { label: 'Meet a friend', doing: 'Meeting a friend', place: 'here', minutes: 34, fee: 0, icon: '◈' },
 } as const;
 export type Action = keyof typeof actions;
-export type Task = { id: Action; start: number; end: number; at: Venue; from?: Venue; partner?: PersonId; indoor?: Routine };
+type TaskFields = { id: Action; start: number; end: number; at: Venue; partner?: PersonId };
+export type Task = TaskFields & (
+  { from: Venue; indoor?: never } |
+  { indoor: Routine; from?: never } |
+  { from?: never; indoor?: never }
+);
 export type Moment = { time: number; title: string; detail: string; venue: Venue; cast: PersonId[]; weight: number };
 type Plan = { time: number; expires: number; at: Venue; with: PersonId };
 export type Resident = {
@@ -76,7 +81,8 @@ export type Day = {
   flags: Record<string, boolean>; weather: 'Clear' | 'Light snow';
 };
 
-const ids = [0, 1, 2, 3] as const;
+export const ids = [0, 1, 2, 3] as const;
+export const homeQueueLimit = 5;
 const actionIds = Object.keys(actions) as Action[];
 const clamp = (n: number) => Math.min(100, Math.max(0, n));
 const key = (a: PersonId, b: PersonId) => [a, b].sort().join('-');
@@ -268,7 +274,8 @@ function begin(day: Day, p: Resident, id: Action, at: Venue, partner?: PersonId)
     duration += 9;
     moment(day, 'The espresso machine sulks', `${name(p.id)} waits nine extra minutes for a coffee.`, at, [p.id], 2);
   }
-  p.task = { id, start: day.time, end: Math.min(midnight, indoor?.current.end ?? day.time + duration), at, partner, indoor: indoor ?? undefined };
+  const task = { id, start: day.time, end: Math.min(midnight, indoor?.current.end ?? day.time + duration), at, partner };
+  p.task = indoor ? { ...task, indoor } : task;
   return true;
 }
 
@@ -277,7 +284,7 @@ export function command(day: Day, resident: Resident, id: Action, partner?: Pers
   const at = venueFor(resident, id);
   if (at === 'home' && resident.venue === 'home' && resident.task?.indoor && !leaving(resident.task.indoor)
       && resident.task.id !== 'sleep' && id !== 'call' && id !== 'invite' && id !== 'wake') {
-    if (resident.home.queue.length >= 5 || resident.home.queue.includes(id) || resident.task.id === id) return false;
+    if (resident.home.queue.length >= homeQueueLimit || resident.home.queue.includes(id) || resident.task.id === id) return false;
     resident.home.queue.push(id);
     return true;
   }
@@ -304,6 +311,35 @@ function invite(day: Day, p: Resident, id?: PersonId) {
   p.plans.push({ time, expires: time + 82, at, with: other.id });
   other.plans.push({ time, expires: time + 82, at, with: p.id });
   moment(day, 'A change of plans', `${name(p.id)} invites ${name(other.id)} to ${venues[at].name}. They make time to meet.`, p.venue, [p.id, other.id], 3);
+}
+
+export function consumeMeal(person: Resident, id: 'breakfast' | 'dinner', routine: Routine) {
+  if (routine.mealServed) return;
+  person.needs.hunger = clamp(person.needs.hunger - (id === 'breakfast' ? 61 : 78));
+  routine.mealServed = true;
+}
+
+function completeChess(day: Day, player: Resident) {
+  const companion = player.needs.social < 95 ? day.people.find(other =>
+    other.id !== player.id && other.venue === 'books' && other.task?.id === 'chess' &&
+    other.task.at === 'books' && other.task.from === undefined && other.task.end === day.time,
+  ) : undefined;
+  for (const resident of companion ? [player, companion] : [player]) {
+    resident.stats.chess++;
+    resident.needs.mood = clamp(resident.needs.mood + 13);
+    resident.needs.creative = clamp(resident.needs.creative + 9);
+    if (resident.id === 1) resident.goal = true;
+  }
+  if (companion) {
+    bond(day, player, companion, 10);
+    if (companion.id === 3 || player.id === 3) day.people[3]!.goal = true;
+    companion.done.chess = day.time;
+    companion.task = null;
+  }
+  const playerName = name(player.id);
+  moment(day, companion ? 'An unexpected chess opponent' : 'A quiet game at the chess corner',
+    companion ? `${playerName} and ${name(companion.id)} stay for a game at the back table.` : `${playerName} plays through a quiet game at the chess table.`,
+    player.venue, companion ? [player.id, companion.id] : [player.id], companion ? 5 : 3);
 }
 
 function completed(day: Day, p: Resident, task: Task) {
@@ -339,7 +375,7 @@ function completed(day: Day, p: Resident, task: Task) {
   } else if (id === 'stretch') {
     n.energy += 8; n.mood += 4;
   } else if (id === 'breakfast' || id === 'dinner' || id === 'lunch') {
-    n.hunger -= id === 'breakfast' ? 61 : 78;
+    if (!task.indoor?.mealServed) n.hunger -= id === 'breakfast' ? 61 : 78;
     n.mood += 5;
   } else if (id === 'work' || id === 'remote' || id === 'meeting') {
     const was = p.work;
@@ -381,22 +417,7 @@ function completed(day: Day, p: Resident, task: Task) {
       moment(day, 'A book from the bottom shelf', `${d.name} discovers a paperback on Warsaw’s disappearing courtyards.`, p.venue, [p.id], 4);
     }
   } else if (id === 'chess') {
-    const companion = day.people.find(o => o.id !== p.id && location(o) === 'books' && n.social < 95 && o.task?.id !== 'sleep');
-    p.stats.chess++;
-    n.mood += 13; n.creative += 9;
-    if (p.id === 1) p.goal = true;
-    if (companion) {
-      bond(day, p, companion, 10);
-      companion.stats.chess++;
-      if (companion.id === 1) companion.goal = true;
-      if (companion.id === 3 || p.id === 3) day.people[3]!.goal = true;
-      if (companion.task?.id === 'chess') {
-        companion.done.chess = t;
-        companion.task = null;
-      }
-    }
-    moment(day, companion ? 'An unexpected chess opponent' : 'A quiet game at the chess corner',
-      companion ? `${d.name} and ${name(companion.id)} stay for a game at the back table.` : `${d.name} plays through a quiet game at the chess table.`, p.venue, companion ? [p.id, companion.id] : [p.id], companion ? 5 : 3);
+    completeChess(day, p);
   } else if (id === 'call') {
     const other = day.people[task.partner ?? ids.filter(n => n !== p.id).sort((a, b) => (day.ties[key(p.id, b)] ?? 0) - (day.ties[key(p.id, a)] ?? 0))[0]!]!;
     if (p.id !== other.id && other.task?.id !== 'sleep') {
@@ -454,7 +475,11 @@ export function tick(day: Day) {
     if (a && a.from === undefined && ['work','remote','meeting','event'].includes(a.id) &&
       (!a.indoor || pose === 'type' || pose === 'draw')) p.stats.work++;
     if (a?.indoor) {
-      const result = runRoutine(p.home, a.indoor, t);
+      const routine = a.indoor;
+      const { id } = a;
+      const result = runRoutine(p.home, routine, t, id === 'breakfast' || id === 'dinner' ? phase => {
+        if (phase.finish === 'dirty') consumeMeal(p, id, routine);
+      } : undefined);
       if (result === 'active') {
         a.end = a.indoor.current.end;
       } else {
@@ -542,26 +567,4 @@ export function friendships(day: Day) {
     const [a, b] = pair.split('-').map(Number) as [PersonId, PersonId];
     return { names: `${name(a)} & ${name(b)}`, gain: score - day.initialTies[pair]!, newer: day.initialTies[pair]! < 25 && score >= 33 };
   }).sort((a, b) => b.gain - a.gain);
-}
-
-export function restore(raw: unknown) {
-  if (!raw || typeof raw !== 'object') return null;
-  const day = raw as Day;
-  if (day.version !== 1 || !Number.isInteger(day.seed) || !Number.isInteger(day.rng) ||
-    !Number.isInteger(day.time) || day.time < start || day.time > midnight ||
-    !Array.isArray(day.people) || day.people.length !== people.length || !Array.isArray(day.events) ||
-    !day.flags || !day.ties || !day.recent || !day.initialTies || !['Clear', 'Light snow'].includes(day.weather)) return null;
-  if (day.people.some((p, i) => !p || p.id !== i || !Object.hasOwn(venues, p.venue) || !p.needs || !p.stats ||
-    !p.done || !Array.isArray(p.memory) || !Array.isArray(p.plans) || !Number.isFinite(p.money) || !Number.isFinite(p.work) ||
-    !Object.values(p.needs).every(Number.isFinite) || (p.task && (!Object.hasOwn(actions, p.task.id) ||
-      !Object.hasOwn(venues, p.task.at) || !Number.isFinite(p.task.end))))) return null;
-  for (const p of day.people) {
-    // Migrate saves created before apartment routines were added.
-    if (!p.home) {
-      p.home = createHome();
-      if (day.time > start || p.task) enterHome(p.home);
-    } else if (!Array.isArray(p.home.position) || p.home.position.length !== 2 ||
-      !p.home.position.every(Number.isFinite) || !Array.isArray(p.home.queue) || !p.home.doors) return null;
-  }
-  return day;
 }
