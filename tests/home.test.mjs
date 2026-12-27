@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { anchors, createHome, homeView, houseSteps, layout, positionOf, route, runRoutine, startRoutine, visitingBathroom, walkable } from '../src/home.ts';
-import { command, createDay, location, midnight, restore, tick } from '../src/world.ts';
+import { command, createDay, location, midnight, tick } from '../src/world.ts';
+import { restore } from '../src/save.ts';
 
 test('every furniture approach connects to every other approach without crossing a solid', () => {
   for (const from of Object.keys(anchors)) for (const to of Object.keys(anchors)) {

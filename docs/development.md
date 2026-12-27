@@ -6,12 +6,18 @@ Use Node from `.nvmrc` and pnpm from `package.json` (pnpm@11.5.2). Install depen
 
 ## Checks
 
-- `node --test tests/home.test.mjs tests/world.test.mjs`
+- `node --test tests/*.test.mjs`
 
 CI validates the compiled HTML, repository-relative entry assets, Advent badge and social preview. Browser checks use Playwright 1.58.2 and the hosted Ubuntu Chrome build (the runner version is logged) at the GitHub Pages repository subpath. Browser checks cover 1440 × 900 and 390 × 844.
 - `PLAY_URL="$url" PAGES_SITE_URL="https://olgaiv39.github.io/$name/" node qa/day19.cjs`
 
 To run the smoke test locally, install `playwright@1.58.2` with npm in a temporary directory, run its `playwright install chromium`, and set `NODE_PATH` to that directory’s `node_modules`. Build the site, copy `dist` into a directory named `advent-of-slop-19-your-own-sims` under the HTTP server root, and run `node scripts/ci-browser.cjs http://127.0.0.1:4173/advent-of-slop-19-your-own-sims/`. Set `VITE_SITE_URL` to the canonical Pages URL when building for release.
+
+## Save compatibility
+
+The browser key and v1 checkpoint format remain supported. Older checkpoints without apartment state receive the historical home defaults. In-progress meal cleanup from older v1 saves receives consumption credit once. Nested damage can be repaired per resident while retaining the rest of the day. The original bytes remain in storage until the player agrees to replace them if a repair discarded invalid data or the version cannot be loaded.
+
+Automatic saves check the last observed storage value before writing. A failed read or an external change protects the existing value. The comparison and write are separate localStorage operations, so simultaneous writes can still race. Reproduce storage and migration checks with the model suite above and disposable browser contexts.
 
 ## Review and release
 
