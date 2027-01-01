@@ -224,6 +224,7 @@ const dim = bytes => [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
       await stale.evaluate(() => window.dispatchEvent(new Event('pagehide')));
       assert.equal(await stale.evaluate(key => localStorage.getItem(key), storage), newer);
     } finally { await shared.close(); }
+    await require('./restart-timing.cjs')(browser, url);
     assert.deepEqual(errors,[]);
     console.log('Mobile verified 390 × 844 touch furniture, queues, apartment camera and city overview; no browser errors.');
   }finally{await browser.close();}
