@@ -124,7 +124,7 @@ test('breakfast and dinner apply nutrition once across interruption and natural 
       while (day.time < start + 80 && (resident.task?.id === meal || neighbor.task?.id === meal)) {
         const step = resident.task?.id === meal ? resident.task.indoor.current : null;
         if (!replaced && interruption && step?.pose === interruption && step.arrive <= day.time) {
-          assert.ok(command(day, resident, 'rest'));
+          assert.ok(command(day, resident, 'coffee'));
           replaced = true;
         }
         const hunger = resident.needs.hunger;
